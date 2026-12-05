@@ -395,6 +395,39 @@ export default function GameShell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const completeMerge = (target: number) => {
+    if (mergeFrom === null) return
+    if (mergeFrom === target) {
+      setMergeFrom(null)
+      return
+    }
+    const recipe = game.canMerge(mergeFrom, target)
+    const reject = (error?: string | null) =>
+      toast({ title: 'Слияние невозможно', description: error ?? 'Эти башни не сливаются', variant: 'destructive' })
+    if (!recipe) {
+      reject(game.mergeError(mergeFrom, target))
+      return
+    }
+    if (roleRef.current === 'guest') {
+      if (!codeRef.current) {
+        reject('Лобби недоступно')
+        return
+      }
+      sendCmd(codeRef.current, { t: 'merge', a: mergeFrom, b: target })
+      toast({ title: `${recipe.glyph} ${recipe.name}`, description: 'Команда слияния отправлена хосту' })
+    } else {
+      const result = game.merge(mergeFrom, target)
+      if (!result.ok) {
+        reject(result.error)
+        return
+      }
+      setUi(game.getUiState())
+      toast({ title: `${recipe.glyph} ${recipe.name}`, description: 'Башни слиты в уникальную!' })
+    }
+    setMergeFrom(null)
+    setSelectedTower(null)
+  }
+
   const handleTap = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = toMap(e)
     // выбрана башня из арсенала — клик по клетке строит её
@@ -411,29 +444,7 @@ export default function GameShell() {
 
     if (tid !== null) {
       if (mergeFrom !== null) {
-        const from = mergeFrom
-        if (from === tid) {
-          setMergeFrom(null)
-          return
-        }
-        const recipe = game.canMerge(from, tid)
-        if (recipe) {
-          if (roleRef.current === 'guest') {
-            sendCmd(codeRef.current!, { t: 'merge', a: from, b: tid })
-            toast({ title: `${recipe.glyph} ${recipe.name}`, description: 'Команда слияния отправлена хосту' })
-          } else {
-            game.merge(from, tid)
-            toast({ title: `${recipe.glyph} ${recipe.name}`, description: 'Башни слиты в уникальную!' })
-          }
-          setMergeFrom(null)
-          setSelectedTower(null)
-        } else {
-          toast({
-            title: 'Слияние невозможно',
-            description: game.mergeError(from, tid) ?? 'Эти башни не сливаются',
-            variant: 'destructive',
-          })
-        }
+        completeMerge(tid)
         return
       }
       setSelectedTower((prev) => (prev === tid ? null : tid))
@@ -640,7 +651,7 @@ export default function GameShell() {
   const armedName = armed ? `${ALL_DEFS[armed]?.glyph} ${ALL_DEFS[armed]?.name}` : null
   const contextPanel =
     mergeFrom !== null ? (
-      <MergePanel game={game} from={mergeFrom} onCancel={() => setMergeFrom(null)} />
+      <MergePanel game={game} from={mergeFrom} onChoose={completeMerge} onCancel={() => setMergeFrom(null)} />
     ) : selectedTowerObj ? (
       <TowerPanel
         game={game}

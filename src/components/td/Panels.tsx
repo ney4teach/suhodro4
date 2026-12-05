@@ -178,10 +178,12 @@ export function TowerPanel({
 export function MergePanel({
   game,
   from,
+  onChoose,
   onCancel,
 }: {
   game: Game
   from: number
+  onChoose: (id: number) => void
   onCancel: () => void
 }) {
   const tw = game.towerById(from)
@@ -202,7 +204,7 @@ export function MergePanel({
       {targets.length > 0 ? (
         <>
           <p className="mb-2 text-xs text-[#c8d8c0]">
-            Коснитесь подсвеченной башни рядом (до 140 px):
+            Выберите башню в списке или на карте: новая установка займёт её клетку.
           </p>
           <ul className="space-y-1">
             {targets.map((t) => {
@@ -216,16 +218,27 @@ export function MergePanel({
                   (m.parents[0] === tw.defId && m.parents[1] === other.defId) ||
                   (m.parents[1] === tw.defId && m.parents[0] === other.defId)
               )
+              if (!recipe) return null
               return (
-                <li key={t} className="flex items-center gap-2 rounded border border-[#7fd0a044] bg-[#241b12] px-2 py-1 text-xs">
-                  <span>{odef.glyph} {odef.name} (ур. {other.level})</span>
-                  <span className="ml-auto text-[#7fd0a0]">→ {recipe?.glyph} {recipe?.name}</span>
+                <li key={t}>
+                  <button
+                    type="button"
+                    onClick={() => onChoose(t)}
+                    aria-label={`Слить с ${odef.name}: ${recipe.name}`}
+                    className="block w-full rounded border border-[#7fd0a044] bg-[#241b12] px-2 py-1 text-left text-xs hover:border-[#7fd0a0] focus-visible:outline-2 focus-visible:outline-[#7fd0a0]"
+                  >
+                    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span>{odef.glyph} {odef.name} (ур. {other.level})</span>
+                      <span className="text-[#7fd0a0]">→ {recipe.glyph} {recipe.name}</span>
+                    </span>
+                    <span className="mt-1 block text-[10px] text-[#c8d8c0]">{recipe.desc}</span>
+                  </button>
                 </li>
               )
             })}
           </ul>
           <p className="mt-2 text-[10px] text-[#7fd0a099]">
-            Уровень новой башни = меньший из двух. Вторая башня исчезнет, её вложенное золото перейдёт в новую.
+            Новая установка сильнее на своём участке, но занимает одну клетку. Первая башня исчезнет. Уровень — меньший из двух, вложенное золото сохранится.
           </p>
         </>
       ) : (
@@ -263,11 +276,11 @@ export function HelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             продать; клик по пустой земле — Охотница идёт туда.
           </p>
           <p>
-            <b className="text-[#e8c170]">Арсенал:</b> строить можно только башни из текущего пула — 5 случайных
-            из {TOWERS.length}. Ролл за 10 золота меняет весь пул.
+            <b className="text-[#e8c170]">Арсенал:</b> строить можно только башни из текущего пула. В начале есть две недорогие
+            установки и контрмеры против средней и тяжёлой брони. Ролл за 10 золота меняет весь пул.
           </p>
           <p>
-            <b className="text-[#e8c170]">Уровни:</b> покупка копии башни повышает уровень (до 5): урон ×1.9,
+            <b className="text-[#e8c170]">Уровни:</b> кнопка улучшения повышает уровень (до 5): урон ×1.9,
             ×3.2, ×5.0, ×7.5. На 5 уровне — способность.
           </p>
           <p>
@@ -276,7 +289,7 @@ export function HelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           </p>
           <p>
             <b className="text-[#e8c170]">Слияние:</b> две РАЗНЫЕ башни 3+ ур. на расстоянии до 140 px →
-            уникальная башня с гибридной атакой (лучший множитель из двух типов против каждой цели).
+            одна сильная установка на клетке второй башни. У гибридной атаки используется лучший множитель против цели.
           </p>
           <p>
             <b className="text-[#e8c170]">Карта:</b> тракт генерируется заново в каждой игре.

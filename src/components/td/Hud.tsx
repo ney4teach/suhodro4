@@ -338,7 +338,7 @@ export function BottomPanel({
                   <span className="absolute right-1 top-1 h-2 w-2 rounded-full" style={{ background: ATTACK_COLORS[t.attack] }} title={ATTACK_NAMES[t.attack]} />
                 </span>
                 <span className="flex flex-col items-center px-1 py-0.5">
-                  <span className="w-full truncate text-center font-serif text-[11px] font-bold leading-tight text-[#ffd76a]">{t.name}</span>
+                  <span className="line-clamp-2 min-h-[2.4em] w-full whitespace-normal text-center font-serif text-[11px] font-bold leading-tight text-[#ffd76a]">{t.name}</span>
                   <Price value={t.price} ok={affordable} className="text-[11px]" />
                 </span>
               </motion.button>

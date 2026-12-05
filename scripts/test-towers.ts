@@ -165,7 +165,7 @@ function firstCreep(g: Game): Creep | undefined {
   const pyroFar = at(860, 60, 'pyro', 3)
   const archer2 = at(380, 220, 'archer', 3)
   const noRecipe = g.mergeError(archer, crossbow) ?? ''
-  check('нет рецепта — так и сказано, с подсказкой партнёров', noRecipe.includes('Нет рецепта') && noRecipe.includes('Пиромант'), noRecipe)
+  check('нет рецепта — так и сказано, с подсказкой партнёров', noRecipe.includes('Нет рецепта') && noRecipe.includes(ALL_DEFS.pyro.name), noRecipe)
   check('низкий уровень — названы уровни', (g.mergeError(archer, pyroLow) ?? '').includes('сейчас 3 и 2'))
   check('далеко — названо расстояние', (g.mergeError(archer, pyroFar) ?? '').includes('Слишком далеко'))
   check('одинаковые башни — отдельная причина', (g.mergeError(archer, archer2) ?? '').includes('разные'))

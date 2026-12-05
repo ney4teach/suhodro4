@@ -119,7 +119,7 @@ export function findRecipe(a: string, b: string): MergeDef | null {
   )
 }
 
-/** С какими башнями сливается эта и что получится: «Пиромант → Огненная лучница, …» */
+/** С какими башнями сливается эта и что получится: «Топочная горелка → Термострел, …» */
 export function mergePartnersText(defId: string): string {
   const list = MERGED_TOWERS.filter((m) => m.parents.includes(defId)).map((m) => {
     const other = ALL_DEFS[m.parents[0] === defId ? m.parents[1] : m.parents[0]]
@@ -775,6 +775,9 @@ export class Game {
       // Болт встречает врагов в геометрическом порядке; дальность и число целей ограничены.
       const tp = pointAtLength(target.dist)
       const len = range * (l5 ? 1.35 : 1)
+      const siegeUpgrade = l5 && def.id === 'siege_engine'
+      const falloff = siegeUpgrade ? 0.88 : LINE_FALLOFF
+      const heavyBonus = siegeUpgrade ? 2.2 : def.heavyBonus
       const d = Math.hypot(tp.x - spot.x, tp.y - spot.y) || 1
       const dx = (tp.x - spot.x) / d, dy = (tp.y - spot.y) / d
       const end = { x: spot.x + dx * len, y: spot.y + dy * len }
@@ -785,7 +788,7 @@ export class Game {
         .sort((a, b) => a.along - b.along)
         .slice(0, l5 ? 5 : 3)
       for (const [i, { c }] of hits.entries()) {
-        this.applyHit(c, { ...base, damage: dmg * LINE_FALLOFF ** i, heavyBonus: def.heavyBonus })
+        this.applyHit(c, { ...base, damage: dmg * falloff ** i, heavyBonus })
       }
       this.effects.push({ x: spot.x, y: spot.y, r: 0, born: this.time, dur: 0.25, color: def.color, kind: 'beam', points: [spot, end] })
       return
@@ -805,7 +808,7 @@ export class Game {
       if (def.focus) {
         tw.focusStacks = tw.focusUid === target.uid ? tw.focusStacks + 1 : 0
         tw.focusUid = target.uid
-        mult = Math.min(l5 ? 3.4 : def.focus.max, 1 + def.focus.perHit * tw.focusStacks)
+        mult = Math.min(l5 ? 2.4 : def.focus.max, 1 + def.focus.perHit * tw.focusStacks)
       }
       for (const c of targets) {
         const p = pointAtLength(c.dist)
@@ -824,7 +827,7 @@ export class Game {
       if (def.id === 'archer') targets = [target, inRange[1] ?? target] // двойной выстрел
       if (def.id === 'mortar') targets = inRange.slice(0, 3)
       if (def.id === 'storm_mortar') targets = inRange.slice(0, 2)
-      if (def.id === 'mech_guard') {
+      if (def.id === 'mech_guard' || def.id === 'bastion') {
         targets = [target, target, target] // пулемётная очередь
         dmgEach = dmg * 0.55
       }
