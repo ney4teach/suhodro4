@@ -106,6 +106,7 @@ export interface Creep {
   burnUntil: number
   burnSource: string
   stunnedUntil: number
+  bossControlUntil?: number // серверное окно между остановками босса
   markedUntil: number
   markedBonus: number // доп. % урона по помеченной цели
   goldMult: number
@@ -149,6 +150,7 @@ export interface Projectile {
   stunSlow?: { pct: number; dur: number }
   vuln?: { bonus: number; dur: number }
   chain?: number // со splash — молния по N ближайшим к взрыву, без splash — N прыжков от цели
+  chainDamage?: number // первичный крит не умножает урон цепи
   color: string
   kind: ProjectileKind
   crit?: boolean

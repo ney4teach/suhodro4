@@ -6,6 +6,7 @@ import {
   ARMOR_HP_MULT,
   ARMOR_SPEED,
   AVATAR,
+  BOSS_CONTROL_RECOVERY,
   BOSS_ESCORTS,
   BOSS_GOLD_MULT,
   BOSS_HP_MULT,
@@ -21,6 +22,7 @@ import {
   INFINITE_GOLD,
   KINDS_BY_ARMOR,
   LEVEL_MULT,
+  LINE_FALLOFF,
   LINE_WIDTH,
   MAP_H,
   MAP_W,
@@ -33,10 +35,12 @@ import {
   SELL_RATIO,
   SHOP_SIZE,
   SLAM_STUN,
+  SPLASH_EDGE_DAMAGE,
   START_GOLD,
   START_LIVES,
   TOTAL_WAVES,
   TOWERS,
+  UPGRADE_COST_MULT,
   WAVES,
   goldForKill,
   hpForWave,
@@ -124,13 +128,11 @@ export function mergePartnersText(defId: string): string {
   return list.length ? list.join(', ') : 'ни с кем'
 }
 
-export function upgradeCost(def: TowerDefinition): number {
-  if (def.merged) {
-    const pa = ALL_DEFS[def.parents[0]]
-    const pb = ALL_DEFS[def.parents[1]]
-    return Math.min(pa.price, pb.price)
-  }
-  return def.price
+export function upgradeCost(def: TowerDefinition, currentLevel = 1): number {
+  const parentPrices = def.merged ? def.parents.map((id) => ALL_DEFS[id].price) : [def.price, def.price]
+  const [low, high] = parentPrices.sort((a, b) => a - b)
+  const tier = UPGRADE_COST_MULT[Math.max(0, Math.min(3, currentLevel - 1))]
+  return Math.max(1, Math.round((low + (high - low) * 0.25) * tier))
 }
 
 export function hybridMult(attacks: AttackType[], armor: ArmorType): { mult: number; attack: AttackType } {
@@ -143,13 +145,24 @@ export function hybridMult(attacks: AttackType[], armor: ArmorType): { mult: num
 }
 
 /** Случайный пул арсенала: SHOP_SIZE разных боевых башен */
-export function rollPool(): string[] {
-  const ids = TOWERS.map((t) => t.id)
+export function rollPool(opening = false): string[] {
+  const guaranteed = opening ? ['sentry', 'archer'] : []
+  const ids = TOWERS.map((t) => t.id).filter((id) => !guaranteed.includes(id))
   for (let i = ids.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[ids[i], ids[j]] = [ids[j], ids[i]]
   }
-  return ids.slice(0, SHOP_SIZE)
+  if (opening) {
+    // Пусть первый ассортимент даёт контрпики ко 2-й и 3-й волнам, а не только стрелков.
+    for (const attack of ['crush', 'magic'] as const) {
+      const index = ids.findIndex((id) => {
+        const d = ALL_DEFS[id]
+        return !d.merged && d.attack === attack && d.price <= START_GOLD
+      })
+      if (index >= 0) guaranteed.push(...ids.splice(index, 1))
+    }
+  }
+  return [...guaranteed, ...ids.slice(0, SHOP_SIZE - guaranteed.length)]
 }
 
 export interface ActionResult {
@@ -279,7 +292,7 @@ export class Game {
 
   beginPreview() {
     if (this.phase !== 'intro' && this.phase !== 'wave') return
-    if (this.phase === 'intro' && this.shop.length === 0) this.shop = rollPool() // первый пул бесплатный
+    if (this.phase === 'intro' && this.shop.length === 0) this.shop = rollPool(true) // два доступных старта, остальные три случайны
     this.phase = 'preview'
     this.previewRemaining = this.wave === 1 ? FIRST_PREVIEW_TIME : PREVIEW_TIME
   }
@@ -377,7 +390,7 @@ export class Game {
     const tw = this.towerById(id)
     if (!tw) return { ok: false, error: 'Башни нет' }
     if (tw.level >= 5) return { ok: false, error: 'Максимальный уровень' }
-    const cost = upgradeCost(ALL_DEFS[tw.defId])
+    const cost = upgradeCost(ALL_DEFS[tw.defId], tw.level)
     if (this.gold < cost) return { ok: false, error: 'Не хватает золота' }
     this.gold -= cost
     this.refillGold()
@@ -583,8 +596,9 @@ export class Game {
     const next: Creep[] = []
     for (const c of this.creeps) {
       // горение
-      if (this.time < c.burnUntil && c.burnDps > 0) {
-        this.damageCreep(c, c.burnDps * dt, 'burn')
+      const burningDt = Math.max(0, Math.min(dt, c.burnUntil - (this.time - dt)))
+      if (burningDt > 0 && c.burnDps > 0) {
+        this.damageCreep(c, c.burnDps * burningDt, 'burn')
         if (c.hp <= 0) continue
       }
       if (this.time >= c.stunnedUntil) {
@@ -653,6 +667,14 @@ export class Game {
     })
   }
 
+  private applyStun(c: Creep, duration: number, fullBossDuration = false): boolean {
+    if (c.isBoss && this.time < (c.bossControlUntil ?? 0)) return false
+    const effective = c.isBoss && !fullBossDuration ? Math.min(duration, 0.65) : duration
+    c.stunnedUntil = Math.max(c.stunnedUntil, this.time + effective)
+    if (c.isBoss) c.bossControlUntil = c.stunnedUntil + BOSS_CONTROL_RECOVERY
+    return true
+  }
+
   /** Периодическая способность 5 ур.: оглушить/заморозить всех подходящих в радиусе */
   private groupStun(
     tw: Tower, range: number, dur: number, cd: number, color: string,
@@ -660,10 +682,11 @@ export class Game {
   ) {
     tw.hammerCd -= this.lastDt
     if (tw.hammerCd > 0) return
-    const hit = this.creepsInRange(tw.x, tw.y, range).filter(filter)
+    const hit = this.creepsInRange(tw.x, tw.y, range)
+      .filter(filter)
+      .filter((c) => this.applyStun(c, dur, c.isBoss && tw.defId === 'chrono'))
     if (hit.length === 0) return
     for (const c of hit) {
-      c.stunnedUntil = Math.max(c.stunnedUntil, this.time + dur)
       if (slowAfter) this.applySlow(c, slowAfter.pct, c.stunnedUntil + slowAfter.dur - this.time)
     }
     tw.hammerCd = cd
@@ -697,7 +720,7 @@ export class Game {
       tw.lastShotAt = this.time
       const tp = pointAtLength(inRange[0].dist)
       tw.aim = Math.atan2(tp.y - tw.y, tp.x - tw.x)
-      if (def.ramp) tw.rampMult += def.ramp * (tw.level >= 5 ? 2 : 1)
+      if (def.ramp) tw.rampMult = Math.min(tw.level >= 5 ? 2.2 : 1.8, tw.rampMult + def.ramp * (tw.level >= 5 ? 2 : 1))
       this.fireTower(tw, def, inRange, range)
     }
   }
@@ -720,32 +743,25 @@ export class Game {
     const l5 = tw.level >= 5
     const attacks: AttackType[] = def.merged ? [...def.attacks] : [def.attack]
     let dmg = def.damage * levelDamageMult(tw.level) * this.auraMult(tw)
-    if (def.waveGrowth) dmg *= 1 + def.waveGrowth * (this.wave - 1)
+    if (def.waveGrowth) dmg *= 1 + def.waveGrowth * Math.max(0, Math.min(TOTAL_WAVES, this.wave) - 1)
 
-    let burn = def.burn ? { ...def.burn } : undefined
+    let burn = def.burn ? { ...def.burn, dps: def.burn.dps * Math.sqrt(levelDamageMult(tw.level)) * this.auraMult(tw) } : undefined
     let splash = def.splash
     let slow = def.slow
     let freeze = def.freeze
     let vuln = def.vuln
     let chain = def.chain
-    let crit = !!def.critEvery && tw.shotCount % def.critEvery === 0
+    const critEvery = def.id === 'crossbow' ? (l5 ? 5 : 6) : def.critEvery
+    const crit = !!critEvery && tw.shotCount % critEvery === 0
+    const critMult = def.id === 'crossbow' ? (l5 ? 2.4 : 1.65) : 2
 
     // Способности 5 уровня, меняющие параметры выстрела
     if (l5) {
-      if (def.id === 'crossbow' && tw.shotCount % 5 === 0) crit = true
-      if (def.id === 'pyro') {
-        // огонь перекидывается — подожжём ещё одного крипа рядом с целью
-        const tp = pointAtLength(target.dist)
-        const near = this.creeps.find(
-          (c) => c !== target && Math.hypot(pointAtLength(c.dist).x - tp.x, pointAtLength(c.dist).y - tp.y) <= 60
-        )
-        if (near) this.applyBurn(near, burn, def.id)
-      }
-      if (def.id === 'flame_archer' && burn) burn = { dps: burn.dps * 2, dur: burn.dur }
+      if (def.id === 'flame_archer' && burn) burn = { dps: burn.dps * 1.6, dur: burn.dur }
       if (def.id === 'volcano' && splash) splash = splash * 1.3
       if (def.id === 'hunter') slow = { pct: 0.3, dur: 2 }
       if (def.id === 'lightning') chain = 7
-      if (def.id === 'frost_hunter') freeze = 1
+      if (def.id === 'frost_hunter') freeze = 0.65
       if (def.id === 'steam_boiler') vuln = { bonus: 0.35, dur: 3 }
     }
 
@@ -756,14 +772,20 @@ export class Game {
 
     // ── Мгновенные атаки (без снаряда) ──
     if (def.line) {
-      // болт насквозь по линии; на 5 ур. — через всю карту
+      // Болт встречает врагов в геометрическом порядке; дальность и число целей ограничены.
       const tp = pointAtLength(target.dist)
-      const len = l5 ? 2000 : range
+      const len = range * (l5 ? 1.35 : 1)
       const d = Math.hypot(tp.x - spot.x, tp.y - spot.y) || 1
-      const end = { x: spot.x + ((tp.x - spot.x) / d) * len, y: spot.y + ((tp.y - spot.y) / d) * len }
-      for (const c of [...this.creeps]) {
+      const dx = (tp.x - spot.x) / d, dy = (tp.y - spot.y) / d
+      const end = { x: spot.x + dx * len, y: spot.y + dy * len }
+      const hits = this.creeps.map((c) => {
         const p = pointAtLength(c.dist)
-        if (distToSegment(p, spot, end) <= LINE_WIDTH + c.size) this.applyHit(c, { ...base, heavyBonus: def.heavyBonus })
+        return { c, p, along: (p.x - spot.x) * dx + (p.y - spot.y) * dy }
+      }).filter(({ c, p, along }) => along >= 0 && along <= len + c.size && distToSegment(p, spot, end) <= LINE_WIDTH + c.size)
+        .sort((a, b) => a.along - b.along)
+        .slice(0, l5 ? 5 : 3)
+      for (const [i, { c }] of hits.entries()) {
+        this.applyHit(c, { ...base, damage: dmg * LINE_FALLOFF ** i, heavyBonus: def.heavyBonus })
       }
       this.effects.push({ x: spot.x, y: spot.y, r: 0, born: this.time, dur: 0.25, color: def.color, kind: 'beam', points: [spot, end] })
       return
@@ -771,23 +793,23 @@ export class Game {
     if (def.slam) {
       for (const c of inRange) {
         this.applyHit(c, base)
-        if (l5 && c.hp > 0) c.stunnedUntil = Math.max(c.stunnedUntil, this.time + SLAM_STUN)
+        if (l5 && c.hp > 0) this.applyStun(c, SLAM_STUN)
       }
       this.effects.push({ x: spot.x, y: spot.y, r: range, born: this.time, dur: 0.4, color: def.color, kind: 'blast' })
       return
     }
     if (def.projSpeed === 0) {
       // молния (цепь) или луч призмы — попадание сразу
-      const targets = def.id === 'prism' && l5 ? inRange.slice(0, 5) : [target]
+      const targets = def.id === 'prism' && l5 ? inRange.slice(0, 3) : [target]
       let mult = 1
       if (def.focus) {
         tw.focusStacks = tw.focusUid === target.uid ? tw.focusStacks + 1 : 0
         tw.focusUid = target.uid
-        mult = Math.min(l5 ? 5 : def.focus.max, 1 + def.focus.perHit * tw.focusStacks)
+        mult = Math.min(l5 ? 3.4 : def.focus.max, 1 + def.focus.perHit * tw.focusStacks)
       }
       for (const c of targets) {
         const p = pointAtLength(c.dist)
-        this.applyHit(c, { ...base, damage: dmg * mult })
+        this.applyHit(c, { ...base, damage: dmg * mult * (c === target ? 1 : 0.55) })
         if (chain) this.chainFrom(c, chain, dmg, attacks, spot, def.color)
         else this.effects.push({ x: spot.x, y: spot.y, r: 0, born: this.time, dur: 0.15, color: def.color, kind: 'beam', points: [spot, p] })
       }
@@ -800,16 +822,15 @@ export class Game {
     if (def.targets) targets = inRange.slice(0, def.targets)
     if (l5) {
       if (def.id === 'archer') targets = [target, inRange[1] ?? target] // двойной выстрел
-      if (def.id === 'mortar') targets = [0, 1, 2].map((i) => inRange[i] ?? target) // залп из 3
-      if (def.id === 'storm_mortar') targets = [0, 1].map((i) => inRange[i] ?? target)
+      if (def.id === 'mortar') targets = inRange.slice(0, 3)
+      if (def.id === 'storm_mortar') targets = inRange.slice(0, 2)
       if (def.id === 'mech_guard') {
         targets = [target, target, target] // пулемётная очередь
-        dmgEach = dmg * 0.6
+        dmgEach = dmg * 0.55
       }
       if (def.id === 'golem') {
         // удар по 3 целям в линию: цель и ближайшие к ней по тропе
-        targets = [...this.creeps]
-          .filter((c) => Math.abs(c.dist - target.dist) <= 80)
+        targets = inRange.filter((c) => Math.abs(c.dist - target.dist) <= 80)
           .sort((a, b) => Math.abs(a.dist - target.dist) - Math.abs(b.dist - target.dist))
           .slice(0, 3)
       }
@@ -817,10 +838,11 @@ export class Game {
     // крит Громового арбалета вызывает цепную молнию от цели
     const critChain = def.id === 'thunder_crossbow' && crit ? (l5 ? 7 : 3) : undefined
 
-    for (const c of targets) {
+    for (const [i, c] of targets.entries()) {
       let d = dmgEach
+      if (i > 0 && (def.id === 'mortar' || def.id === 'storm_mortar')) d *= 0.55
       if (def.id === 'sentry' && l5 && c.isBoss) d *= 1.2
-      if (crit) d *= 3
+      if (crit) d *= critMult
       this.projectiles.push({
         uid: this.uid++,
         x: spot.x,
@@ -838,6 +860,7 @@ export class Game {
         stunChance: def.stunChance,
         stunSlow: def.stunSlow,
         chain: splash ? chain : critChain,
+        chainDamage: critChain ? dmg * 0.85 : undefined,
         sourceDefId: def.id,
         sourceLevel: tw.level,
         color: def.color,
@@ -872,16 +895,17 @@ export class Game {
       c.vulnBonus = h.vuln.bonus
       c.vulnUntil = this.time + h.vuln.dur
     }
-    if (h.freeze) c.stunnedUntil = Math.max(c.stunnedUntil, this.time + h.freeze)
-    if (h.stunChance && Math.random() < h.stunChance) {
-      c.stunnedUntil = Math.max(c.stunnedUntil, this.time + 1)
+    if (h.freeze) this.applyStun(c, h.freeze)
+    if (h.stunChance && Math.random() < h.stunChance && this.applyStun(c, 1)) {
       if (h.stunSlow) this.applySlow(c, h.stunSlow.pct, c.stunnedUntil + h.stunSlow.dur - this.time)
     }
   }
 
   private applySlow(c: Creep, pct: number, dur: number) {
-    if (this.time >= c.slowUntil || pct >= c.slowPct) c.slowPct = pct
-    c.slowUntil = Math.max(c.slowUntil, this.time + dur)
+    const strength = c.isBoss ? pct * 0.55 : pct
+    if (this.time < c.slowUntil && strength < c.slowPct) return
+    c.slowPct = strength
+    c.slowUntil = this.time + dur
   }
 
   private slowFactor(c: Creep): number {
@@ -918,11 +942,10 @@ export class Game {
 
   private applyBurn(c: Creep, burn: { dps: number; dur: number } | undefined, sourceDefId: string) {
     if (!burn) return
-    if (this.time >= c.burnUntil || burn.dps > c.burnDps) {
-      c.burnDps = burn.dps
-      c.burnSource = sourceDefId
-    }
-    c.burnUntil = Math.max(c.burnUntil, this.time + burn.dur)
+    if (this.time < c.burnUntil && burn.dps < c.burnDps) return
+    c.burnDps = burn.dps
+    c.burnSource = sourceDefId
+    c.burnUntil = this.time + burn.dur
   }
 
   private updateProjectiles(dt: number) {
@@ -945,9 +968,18 @@ export class Game {
           const r = pr.splash
           for (const c of [...this.creeps]) {
             const p = pointAtLength(c.dist)
-            if (Math.hypot(p.x - pr.x, p.y - pr.y) <= r + c.size) this.applyHit(c, hit)
+            const edge = Math.max(0, Math.hypot(p.x - pr.x, p.y - pr.y) - c.size)
+            if (edge <= r) {
+              const factor = 1 - (1 - SPLASH_EDGE_DAMAGE) * (edge / r)
+              this.applyHit(c, { ...hit, damage: hit.damage * factor })
+            } else if (pr.sourceDefId === 'catapult' && pr.sourceLevel >= 5 && edge <= r + 28) {
+              this.damageCreep(c, pr.damage * 0.34, ['crush'])
+            }
           }
           this.effects.push({ x: pr.x, y: pr.y, r: r, born: this.time, dur: 0.35, color: pr.color, kind: 'blast' })
+          if (pr.sourceDefId === 'catapult' && pr.sourceLevel >= 5) {
+            this.effects.push({ x: pr.x, y: pr.y, r: r + 28, born: this.time, dur: 0.28, color: '#c2874f', kind: 'blast' })
+          }
           // Грозовая мортира: молния от взрыва по N ближайшим
           if (pr.chain) {
             const near = [...this.creeps]
@@ -963,16 +995,12 @@ export class Game {
           }
         } else if (target) {
           this.applyHit(target, hit)
-          if (pr.chain) this.chainFrom(target, pr.chain, pr.damage, pr.attacks, { x: pr.x, y: pr.y }, '#c9b8ff')
-          // способность Камнемёта 5 ур.: осколки после удара
-          if (pr.kind === 'rock' && pr.sourceDefId === 'catapult' && pr.sourceLevel >= 5) {
-            for (const c of [...this.creeps]) {
-              const p = pointAtLength(c.dist)
-              if (c !== target && Math.hypot(p.x - pr.x, p.y - pr.y) <= 80) {
-                this.damageCreep(c, pr.damage * 0.4, ['crush'])
-              }
-            }
-            this.effects.push({ x: pr.x, y: pr.y, r: 80, born: this.time, dur: 0.3, color: '#c2874f', kind: 'blast' })
+          if (pr.chain) this.chainFrom(target, pr.chain, pr.chainDamage ?? pr.damage, pr.attacks, { x: pr.x, y: pr.y }, '#c9b8ff')
+          if (pr.sourceDefId === 'pyro' && pr.sourceLevel >= 5 && pr.burn) {
+            const nearby = this.creeps.filter((c) => c !== target)
+              .map((c) => { const p = pointAtLength(c.dist); return { c, d: Math.hypot(p.x - pr.x, p.y - pr.y) } })
+              .filter(({ d }) => d <= 60).sort((a, b) => a.d - b.d)[0]
+            if (nearby) this.applyBurn(nearby.c, pr.burn, pr.sourceDefId)
           }
         }
         if (pr.crit) this.addFloat(pr.x, pr.y - 26, 'КРИТ!', '#ffdf6b')

@@ -83,10 +83,10 @@ export function TowerPanel({
   const dmg = Math.round(def.damage * LEVEL_MULT[tw.level - 1] * 10) / 10
   const interval = def.interval * (tw.level >= 3 ? 0.9 : 1)
   const range = Math.round(def.range * (tw.level >= 4 ? 1.1 : tw.level >= 2 ? 1.05 : 1))
-  const attacks: AttackType[] = def.merged ? def.attacks : [def.attack]
+  const attacks: AttackType[] = def.merged ? [...new Set(def.attacks)] : [def.attack]
   const bestMult = Math.max(...attacks.map((a) => DAMAGE_MATRIX[a][nextArmor]))
   const dps = Math.round(((dmg / interval) * bestMult) * 10) / 10
-  const cost = upgradeCost(def)
+  const cost = upgradeCost(def, tw.level)
   const refund = Math.floor(tw.invested * SELL_RATIO)
   const canMerge = !def.merged && tw.level >= 3
 
@@ -120,7 +120,7 @@ export function TowerPanel({
           <div className="text-[#e8c170]">{dmg}</div>
         </div>
         <div>
-          <div className="text-[9px] uppercase text-[#8a6d3b]">DPS vs след.</div>
+          <div className="text-[9px] uppercase text-[#8a6d3b]" title="Прямой урон по броне следующей волны, без особых эффектов">Баз. DPS</div>
           <div className="text-[#7fd0a0]">{dps}</div>
         </div>
         <div>
